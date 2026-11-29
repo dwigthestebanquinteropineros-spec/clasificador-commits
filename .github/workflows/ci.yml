@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Instalar ruff
+        run: pip install ruff==0.8.4
+      - name: Lint
+        run: ruff check app tests
+
+  test:
+    runs-on: ubuntu-24.04
+    needs: lint
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: clasificador
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DB_HOST: localhost
+      DB_PORT: "5432"
+      DB_NAME: clasificador
+      DB_USER: app_ia
+      DB_PASSWORD: ci-app-password
+      APP_DB_PASSWORD: ci-app-password
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Instalar dependencias
+        run: pip install -r requirements.txt pytest==8.3.4 httpx==0.28.1
+      - name: Aplicar esquema de base de datos efímera
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d clasificador -v ON_ERROR_STOP=1 -f db/init.sql
+      - name: Pruebas
+        run: pytest -v
+
+  docker:
+    runs-on: ubuntu-24.04
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - name: Construir imagen
+        run: docker build -t clasificador-commits:ci .
